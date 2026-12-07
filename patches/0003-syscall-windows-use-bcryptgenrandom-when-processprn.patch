@@ -1,0 +1,74 @@
+diff --git a/src/crypto/internal/sysrand/rand_windows.go b/src/crypto/internal/sysrand/rand_windows.go
+index 91f1490c..aa66f94c 100644
+--- a/src/crypto/internal/sysrand/rand_windows.go
++++ b/src/crypto/internal/sysrand/rand_windows.go
+@@ -7,5 +7,9 @@ package sysrand
+ import "internal/syscall/windows"
+ 
+ func read(b []byte) error {
++	if !windows.ProcessPrngAvailable() {
++		// Windows 7/8: bcryptprimitives has no ProcessPrng.
++		return windows.BCryptGenRandomFill(b)
++	}
+ 	return windows.ProcessPrng(b)
+ }
+diff --git a/src/internal/syscall/windows/rand_prng_windows.go b/src/internal/syscall/windows/rand_prng_windows.go
+new file mode 100644
+index 00000000..35aa32c0
+--- /dev/null
++++ b/src/internal/syscall/windows/rand_prng_windows.go
+@@ -0,0 +1,54 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build windows
++
++// Windows 7/8 compatibility shim.
++//
++// bcryptprimitives!ProcessPrng was introduced in Windows 10 version 1803 and is
++// the API upstream Go uses to fill random buffers. Windows 7 ships
++// bcryptprimitives.dll but without ProcessPrng, so fall back to
++// bcrypt!BCryptGenRandom, which has been available since Windows Vista.
++
++package windows
++
++import (
++	"internal/syscall/windows/sysdll"
++	"syscall"
++	"unsafe"
++)
++
++const _BCRYPT_USE_SYSTEM_PREFERRED_RNG = 0x00000002
++
++var (
++	modbcrypt           = syscall.NewLazyDLL(sysdll.Add("bcrypt.dll"))
++	procBCryptGenRandom = modbcrypt.NewProc("BCryptGenRandom")
++
++	// Resolved once: LookupProc on a missing export allocates an error, and
++	// crypto/rand.Read must not allocate.
++	processPrngAvailable = procProcessPrng.Find() == nil
++)
++
++// ProcessPrngAvailable reports whether bcryptprimitives!ProcessPrng exists on
++// this system (Windows 10 1803 or later).
++func ProcessPrngAvailable() bool {
++	return processPrngAvailable
++}
++
++// BCryptGenRandomFill fills buf with cryptographically secure random bytes
++// using the system-preferred RNG.
++func BCryptGenRandomFill(buf []byte) error {
++	if len(buf) == 0 {
++		return nil
++	}
++	// NTSTATUS BCryptGenRandom(NULL, buf, len(buf), BCRYPT_USE_SYSTEM_PREFERRED_RNG)
++	r1, _, e1 := syscall.SyscallN(procBCryptGenRandom.Addr(), 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), _BCRYPT_USE_SYSTEM_PREFERRED_RNG)
++	if r1 != 0 { // NTSTATUS != STATUS_SUCCESS
++		if e1 != 0 {
++			return e1
++		}
++		return syscall.Errno(r1)
++	}
++	return nil
++}

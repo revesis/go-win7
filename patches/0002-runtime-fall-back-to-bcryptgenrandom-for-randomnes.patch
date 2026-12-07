@@ -1,0 +1,64 @@
+diff --git a/src/runtime/os_windows.go b/src/runtime/os_windows.go
+index d89270bc..dad28d60 100644
+--- a/src/runtime/os_windows.go
++++ b/src/runtime/os_windows.go
+@@ -131,6 +131,10 @@ var (
+ 	// Use ProcessPrng to generate cryptographically random data.
+ 	_ProcessPrng stdFunction
+ 
++	// Windows 7/8 fallback: bcryptprimitives!ProcessPrng only exists on
++	// Windows 10 1803 and later. bcrypt!BCryptGenRandom exists since Vista.
++	_BCryptGenRandom stdFunction
++
+ 	// Load ntdll.dll manually during startup, otherwise Mingw
+ 	// links wrong printf function to cgo executable (see issue
+ 	// 12030 for details).
+@@ -148,6 +152,7 @@ var (
+ 
+ var (
+ 	bcryptprimitivesdll = [...]uint16{'b', 'c', 'r', 'y', 'p', 't', 'p', 'r', 'i', 'm', 'i', 't', 'i', 'v', 'e', 's', '.', 'd', 'l', 'l', 0}
++	bcryptdll           = [...]uint16{'b', 'c', 'r', 'y', 'p', 't', '.', 'd', 'l', 'l', 0}
+ 	ntdlldll            = [...]uint16{'n', 't', 'd', 'l', 'l', '.', 'd', 'l', 'l', 0}
+ 	powrprofdll         = [...]uint16{'p', 'o', 'w', 'r', 'p', 'r', 'o', 'f', '.', 'd', 'l', 'l', 0}
+ 	winmmdll            = [...]uint16{'w', 'i', 'n', 'm', 'm', '.', 'd', 'l', 'l', 0}
+@@ -275,6 +280,18 @@ func loadOptionalSyscalls() {
+ 		throw("bcryptprimitives.dll not found")
+ 	}
+ 	_ProcessPrng = windowsFindfunc(bcryptPrimitives, []byte("ProcessPrng\000"))
++	if _ProcessPrng == nil {
++		// Windows 7/8: bcryptprimitives.dll is present but has no
++		// ProcessPrng. Fall back to bcrypt!BCryptGenRandom (Vista+).
++		bcrypt := windowsLoadSystemLib(bcryptdll[:])
++		if bcrypt == 0 {
++			throw("bcrypt.dll not found")
++		}
++		_BCryptGenRandom = windowsFindfunc(bcrypt, []byte("BCryptGenRandom\000"))
++		if _BCryptGenRandom == nil {
++			throw("bcrypt.dll has no BCryptGenRandom")
++		}
++	}
+ 
+ 	n32 := windowsLoadSystemLib(ntdlldll[:])
+ 	if n32 == 0 {
+@@ -495,8 +512,19 @@ func osinit() {
+ //go:nosplit
+ func readRandom(r []byte) int {
+ 	n := 0
+-	if stdcall(_ProcessPrng, uintptr(unsafe.Pointer(&r[0])), uintptr(len(r)))&0xff != 0 {
+-		n = len(r)
++	switch {
++	case _ProcessPrng != nil:
++		// ProcessPrng returns BOOL: non-zero on success.
++		if stdcall(_ProcessPrng, uintptr(unsafe.Pointer(&r[0])), uintptr(len(r)))&0xff != 0 {
++			n = len(r)
++		}
++	case _BCryptGenRandom != nil:
++		// NTSTATUS BCryptGenRandom(NULL, buf, len, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
++		// returns STATUS_SUCCESS (0) on success.
++		const _BCRYPT_USE_SYSTEM_PREFERRED_RNG = 2
++		if stdcall(_BCryptGenRandom, 0, uintptr(unsafe.Pointer(&r[0])), uintptr(len(r)), _BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0 {
++			n = len(r)
++		}
+ 	}
+ 	return n
+ }

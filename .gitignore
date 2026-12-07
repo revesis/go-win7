@@ -1,0 +1,7 @@
+# build outputs
+/work/
+/out/
+/.gocache/
+*.exe
+*.o
+*.a

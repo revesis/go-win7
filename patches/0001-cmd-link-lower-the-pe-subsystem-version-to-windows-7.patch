@@ -1,0 +1,19 @@
+diff --git a/src/cmd/link/internal/ld/pe.go b/src/cmd/link/internal/ld/pe.go
+index 07576794..32948802 100644
+--- a/src/cmd/link/internal/ld/pe.go
++++ b/src/cmd/link/internal/ld/pe.go
+@@ -282,8 +282,12 @@ type IMAGE_LOAD_CONFIG_DIRECTORY64 struct {
+ }
+ 
+ const (
+-	PeMinimumTargetMajorVersion = 10
+-	PeMinimumTargetMinorVersion = 0
++	// PE headers: lowest Windows version the binary is allowed to start on.
++	// Upstream Go requires Windows 10 and stamps 10.0 into the PE optional
++	// header, which makes the Windows 7 loader reject the image with
++	// "not a valid Win32 application". Windows 7 / Server 2008 R2 is 6.1.
++	PeMinimumTargetMajorVersion = 6
++	PeMinimumTargetMinorVersion = 1
+ )
+ 
+ // DOS stub that prints out
